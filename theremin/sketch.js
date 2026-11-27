@@ -49,10 +49,12 @@ const CONFIG = {
   volSmooth: 0.05,
   holdLost: 0.3,                  // seconds a lost pitch hand keeps sounding, so a flicker in tracking doesn't cut the note
   vibratoRate: 6,                 // Hz
-  // hand-shake vibrato, as on the real instrument: the fingertips of the pitch hand are followed, and a quick
-  // wobble (faster than shakeLow seconds) bends the pitch with it, up to shakeMax semitones. Tracker jitter
-  // below shakeDead (a share of the picture) is ignored.
-  shakeLow: 0.25, shakeGain: 50, shakeDead: 0.002, shakeMax: 1.0,
+  // hand-shake vibrato, as on the real instrument: the fingertips of the pitch hand are followed, measured in
+  // hand lengths (wrist to middle knuckle) so it is the same near or far. It only counts as a shake when the
+  // fingertips swing back and forth at least shakeMinHz times a second (over the last shakeWindow seconds),
+  // so moving the hand nearer or further, or waving it slowly, does nothing. Swings smaller than shakeDead
+  // (hand lengths) are tracker jitter. shakeGain turns hand lengths into semitones, up to shakeMax.
+  shakeLow: 0.25, shakeWindow: 0.6, shakeMinHz: 2.5, shakeDead: 0.03, shakeGain: 4, shakeMax: 1.0,
   vibratoMax: 35,                 // cents with the VIBRATO knob all the way up
   reverb: 0.2,                    // room amount, 0 to 1
   room: 1.8,                      // room length in seconds
@@ -331,16 +333,30 @@ function readInput(now, dt) {
     if (now - play.pitchSeen > CONFIG.holdLost) resetFilter(play.pf);
     if (now - play.volSeen > 0.6) resetFilter(play.vf);
     if (ph) { if (fresh2) play.reach = cleanReach(play.pf, ph.size, fdt); play.rawSize = ph.size; play.pitchSeen = now; play.everSeen = true; }
-    // vibrato from the hand: how far the fingertips have just moved away from where they were drifting
+    // vibrato from the hand: how far the fingertips have just moved away from where they were drifting,
+    // counted only while they swing back and forth fast enough to be a shake
     if (ph && fresh2 && ph.kp) {
-      const kp = ph.kp, ref = Math.min(cam.vw, cam.vh) || 1;
-      const tx = (kp[8].x + kp[12].x + kp[16].x) / 3 / ref, ty = (kp[8].y + kp[12].y + kp[16].y) / 3 / ref;
-      const S = play.sh || (play.sh = {x:tx, y:ty});
+      const kp = ph.kp;
+      const hl = Math.hypot(kp[9].x - kp[0].x, kp[9].y - kp[0].y) || 1;
+      const px = (kp[8].x + kp[12].x + kp[16].x) / 3, py = (kp[8].y + kp[12].y + kp[16].y) / 3;
+      const S = play.sh || (play.sh = { x: px, y: py, hist: [], gate: 0 });
       const k = 1 - Math.exp(-fdt / CONFIG.shakeLow);
-      S.x += (tx - S.x) * k; S.y += (ty - S.y) * k;
-      const hx = tx - S.x, hy = ty - S.y, dev = Math.abs(hx) > Math.abs(hy) ? hx : hy;
+      S.x += (px - S.x) * k; S.y += (py - S.y) * k;
+      const hx = (px - S.x) / hl, hy = (py - S.y) / hl;
+      S.hist.push({ t: now, x: hx, y: hy });
+      while (S.hist.length && now - S.hist[0].t > CONFIG.shakeWindow) S.hist.shift();
+      let vx = 0, vy = 0;
+      for (const h of S.hist) { vx += h.x * h.x; vy += h.y * h.y; }
+      const useX = vx >= vy, dev = useX ? hx : hy;            // the direction the hand is shaking in
+      let swings = 0, side = 0;
+      for (const h of S.hist) {
+        const v = useX ? h.x : h.y, sd = v > CONFIG.shakeDead ? 1 : v < -CONFIG.shakeDead ? -1 : 0;
+        if (sd && sd !== side) { if (side) swings++; side = sd; }
+      }
+      const shaking = swings / 2 / CONFIG.shakeWindow >= CONFIG.shakeMinHz;
+      S.gate += ((shaking ? 1 : 0) - S.gate) * (1 - Math.exp(-fdt / 0.12));
       const mag = Math.max(0, Math.abs(dev) - CONFIG.shakeDead);
-      play.shakeTarget = constrain(Math.sign(dev) * mag * CONFIG.shakeGain, -CONFIG.shakeMax, CONFIG.shakeMax);
+      play.shakeTarget = constrain(Math.sign(dev) * mag * CONFIG.shakeGain * S.gate, -CONFIG.shakeMax, CONFIG.shakeMax);
     }
     if (!ph) { play.shakeTarget = 0; play.sh = null; }
     if (vh) { if (fresh2) play.height = volumeFor(cleanReach(play.vf, vh.size, fdt)); play.lastHeight = play.height; play.volSeen = now; play.everSeen = true; }
@@ -1248,15 +1264,12 @@ const MIDI_OUT = {
   channel: 1,          // 1 to 16
   bendRange: 24,       // semitones up and down; match it in the receiving synth (2 for synths that can't go wider)
   cc: 11,              // expression, follows the volume hand, even with no pitch hand in view
-  vibCC: 1,            // VIBRATO AMOUNT, mod wheel: how much vibrato (the hand shake or the VIBRATO knob), 0 none, 127 the most
-  amountRise: 0.1, amountFall: 0.65,   // seconds: how fast VIBRATO AMOUNT climbs and sinks
-  amountStill: 0.06, amountFull: 0.35,  // shares of shakeMax: below Still counts as a still hand, Still + Full is the top
   waveCC: 12,          // VIBRATO WAVE: the wobble itself, 64 in the middle, for a synth's pitch or fine-tune knob
   velocity: 100,
   silentAfter: 0.15    // seconds below audible before the note is released
 };
 const midi = { supported: !!navigator.requestMIDIAccess && KIND === 'laptop', on: false, access: null, out: null,
-  note: null, bend: 8192, cc: -1, vib: -1, wave: -1, depth: 0, learn: null, quietAt: 0 };
+  note: null, bend: 8192, cc: -1, wave: -1, learn: null, quietAt: 0 };
 
 function midiSend(bytes) { try { if (midi.out) midi.out.send(bytes); } catch (e) {} }
 function midiNoteOff() {
@@ -1270,7 +1283,7 @@ function midiAllOff() {
   const ch = MIDI_OUT.channel - 1;
   midiSend([0xE0 | ch, 0, 64]);        // bend back to centre
   midiSend([0xB0 | ch, 123, 0]);       // all notes off
-  midi.bend = 8192; midi.cc = -1; midi.vib = -1; midi.wave = -1; midi.depth = 0; midi.learn = null;
+  midi.bend = 8192; midi.cc = -1; midi.wave = -1; midi.learn = null;
 }
 
 async function toggleMidi() {
@@ -1290,7 +1303,7 @@ async function toggleMidi() {
 }
 
 // While MIDI is on, three buttons in the bottom-left corner show what goes out, live: PITCH (the note and
-// the bend), VOLUME (CC 11) and VIBRATO (CC 1, how hard the pitch hand is shaking). Click one and for a
+// the bend), VOLUME (CC 11) and VIBRATO WAVE (CC 12, the wobble itself). Click one and for a
 // moment only that control moves, wiggling, so "Link to controller" in FL or any MIDI learn catches it.
 const LEARN_SECS = 1.5;
 let midiPanel = null, midiPanelAt = 0;
@@ -1298,7 +1311,7 @@ function midiPanelSetup() {
   midiPanel = document.createElement('div');
   midiPanel.style.cssText = 'position:fixed;left:16px;bottom:48px;z-index:50;display:none;gap:6px;font:12px/1.35 ui-monospace,Menlo,monospace';
   midiPanel.btns = {};
-  [['pitch', 'PITCH'], ['vol', 'VOLUME'], ['vib', 'VIBRATO AMOUNT'], ['wave', 'VIBRATO WAVE']].forEach(([k, label]) => {
+  [['pitch', 'PITCH'], ['vol', 'VOLUME'], ['wave', 'VIBRATO WAVE']].forEach(([k, label]) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.title = 'Click to send only this control for a moment, for MIDI learn or Link to controller';
@@ -1323,7 +1336,6 @@ function showMidiPanel(now) {
   const lines = {
     pitch: 'note ' + (midi.note === null ? '--' : midi.note) + '  ' + (st >= 0 ? '+' : '') + st.toFixed(2),
     vol: 'CC' + MIDI_OUT.cc + '  ' + (midi.cc < 0 ? '--' : midi.cc),
-    vib: 'CC' + MIDI_OUT.vibCC + '  ' + (midi.vib < 0 ? '--' : midi.vib),
     wave: 'CC' + MIDI_OUT.waveCC + '  ' + (midi.wave < 0 ? '--' : midi.wave) + '  ' + wob
   };
   for (const k in midiPanel.btns) {
@@ -1344,31 +1356,17 @@ function midiTick(now) {
     const w = Math.sin(2 * Math.PI * 2 * now), v = Math.round(64 + w * 60);
     if (midi.learn.what === 'pitch') { const b = Math.round(8192 + w * 4096); midiSend([0xE0 | ch, b & 127, (b >> 7) & 127]); midi.bend = -1; }
     else if (midi.learn.what === 'vol') { midiSend([0xB0 | ch, MIDI_OUT.cc, v]); midi.cc = -1; }
-    else if (midi.learn.what === 'vib') { midiSend([0xB0 | ch, MIDI_OUT.vibCC, v]); midi.vib = -1; }
     else { midiSend([0xB0 | ch, MIDI_OUT.waveCC, v]); midi.wave = -1; }
     return;
   }
   if (midi.learn) midi.learn = null;   // done: the live values are sent again on the next lines
-  // Vibrato for synths that don't take pitch bend, two ways:
-  // AMOUNT (CC 1): how much vibrato, held steady, for a synth's own vibrato knob (FLEX and the like). It
-  // follows the hand shake (jumps up with a shake, settles over half a second) or the VIBRATO knob, whichever is more.
-  // WAVE (CC 12): the wobble itself, 64 in the middle, for a pitch or fine-tune knob on a synth with no vibrato at all.
-  // Both go quiet when no pitch hand is in view, so with your hands down nothing moves while you link a control.
+  // VIBRATO WAVE (CC 12): the wobble itself, 64 in the middle, for a pitch or fine-tune knob on a synth that
+  // ignores pitch bend. Quiet when no pitch hand is in view, so nothing moves while you link a control.
   if (started && play.hasPitch) {
     const kv = K.vibrato.value * CONFIG.vibratoMax / 100;                       // the knob's depth in semitones
     const wobble = (play.shake || 0) + kv * Math.sin(2 * Math.PI * CONFIG.vibratoRate * now);
-    // AMOUNT follows how hard the hand shakes: it rises over about a tenth of a second, falls over about
-    // two thirds of a second, so it holds steady through each wobble and sinks to 0 once the hand is still
-    const a = Math.abs(play.shake || 0), dtv = Math.max(0, Math.min(0.1, now - (midi.depthAt || now))); midi.depthAt = now;
-    midi.depth += (a - midi.depth) * (1 - Math.exp(-dtv / (a > midi.depth ? MIDI_OUT.amountRise : MIDI_OUT.amountFall)));
-    const fromHand = constrain((midi.depth - MIDI_OUT.amountStill * CONFIG.shakeMax) / (MIDI_OUT.amountFull * CONFIG.shakeMax), 0, 1);
-    const amt = Math.max(fromHand, kv / CONFIG.shakeMax);
-    const vv = Math.round(constrain(amt, 0, 1) * 127);
-    if (Math.abs(vv - midi.vib) >= 2 || (vv !== midi.vib && (vv === 0 || vv === 127))) { midiSend([0xB0 | ch, MIDI_OUT.vibCC, vv]); midi.vib = vv; }
     const wv = Math.round(constrain(64 + wobble / CONFIG.shakeMax * 63, 0, 127));
     if (wv !== midi.wave) { midiSend([0xB0 | ch, MIDI_OUT.waveCC, wv]); midi.wave = wv; }
-  } else if (started && midi.vib > 0) {   // pitch hand gone: vibrato back to none, once
-    midi.depth = 0; midiSend([0xB0 | ch, MIDI_OUT.vibCC, 0]); midi.vib = 0;
   }
   // the volume hand goes out as CC 11 on its own, so it can be linked in the music software with only that hand in view
   if (started && (play.hasVol || play.hasPitch)) {
