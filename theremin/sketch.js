@@ -41,17 +41,18 @@ const CONFIG = {
   volSilent: 0.85,
   // Shake filter on each hand's distance (a One Euro filter). Lower steady = steadier when the hand is still,
   // higher follow = quicker to catch up when it moves.
-  steady: 0.1,
-  follow: 2.5,
+  steady: 0.8,                    // was 0.1: much quicker on slow moves (27 Nov). Back toward 0.1 if the pitch jitters
+  follow: 6,                       // was 2.5
   ranges: [[48, 84], [36, 96]],   // three octaves C3 to C6, and five octaves C2 to C7 once card 03 is open
-  pitchSmooth: 0.05,              // seconds of glide on top of the shake filter. Higher is lazier
+  pitchSmooth: 0.025,             // seconds of glide on top of the shake filter. Higher is lazier (was 0.05)
+  reachFrames: 3,                 // frames in the median that takes out the tracker's jumps (was 5; fewer = quicker)
   volSmooth: 0.05,
   holdLost: 0.3,                  // seconds a lost pitch hand keeps sounding, so a flicker in tracking doesn't cut the note
   vibratoRate: 6,                 // Hz
   // hand-shake vibrato, as on the real instrument: the fingertips of the pitch hand are followed, and a quick
   // wobble (faster than shakeLow seconds) bends the pitch with it, up to shakeMax semitones. Tracker jitter
   // below shakeDead (a share of the picture) is ignored.
-  shakeLow: 0.25, shakeGain: 22, shakeDead: 0.004, shakeMax: 0.6,
+  shakeLow: 0.25, shakeGain: 50, shakeDead: 0.002, shakeMax: 1.0,
   vibratoMax: 35,                 // cents with the VIBRATO knob all the way up
   reverb: 0.2,                    // room amount, 0 to 1
   room: 1.8,                      // room length in seconds
@@ -305,7 +306,7 @@ function volumeFor(reach) { return constrain((CONFIG.volSilent - reach) / (CONFI
 // A hand's distance, cleaned up: the median of its last five sizes drops single bad frames, then a
 // One Euro filter (Casiez, Roussel and Vogel, 2012) holds it steady when still and follows when it moves.
 function cleanReach(st, size, dt) {
-  st.sizes.push(size); if (st.sizes.length > 5) st.sizes.shift();
+  st.sizes.push(size); if (st.sizes.length > CONFIG.reachFrames) st.sizes.shift();
   const r = reachFor(st.sizes.slice().sort((a, b) => a - b)[Math.floor(st.sizes.length / 2)]);
   const f = st.f, alpha = cut => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
   if (f.x == null) { f.x = r; f.dx = 0; return r; }
@@ -1236,22 +1237,26 @@ function listenUI() {
 
 /* ================= MIDI out (laptop, Chrome or Edge) =================
    Plays the theremin into a computer: one note at a time, like the real instrument. The pitch hand
-   picks the note and pitch bend carries the glide between notes, so it slides the way the room sounds.
-   The volume hand goes out as CC 11 (expression), even on its own. When the glide wanders further than the bend range, the
-   note is re-struck on the nearest note. In your DAW or synth, set the pitch bend range to match
-   MIDI_OUT.bendRange (2 semitones is the usual default). Safari and every iPhone browser have no Web
+   holds one note in the middle of the range and pitch bend carries the whole glide, so it slides the way
+   the room sounds and never re-strikes. The volume hand goes out as CC 11 (expression), even on its own.
+   Set the synth's pitch bend range to MIDI_OUT.bendRange (24). If a synth can only do 2, set bendRange to
+   2 here: it then re-strikes legato (new note before the old one ends) when the glide goes past the range. Safari and every iPhone browser have no Web
    MIDI, so the button only shows where it can work. On a Mac with no other MIDI port, turn on the IAC
    Driver in Audio MIDI Setup (Window, Show MIDI Studio, double-click IAC Driver, tick "Device is online"). */
 
 const MIDI_OUT = {
   channel: 1,          // 1 to 16
-  bendRange: 2,        // semitones up and down; match it in the receiving synth
+  bendRange: 24,       // semitones up and down; match it in the receiving synth (2 for synths that can't go wider)
   cc: 11,              // expression, follows the volume hand, even with no pitch hand in view
+  vibCC: 1,            // VIBRATO AMOUNT, mod wheel: how much vibrato (the hand shake or the VIBRATO knob), 0 none, 127 the most
+  amountRise: 0.1, amountFall: 0.65,   // seconds: how fast VIBRATO AMOUNT climbs and sinks
+  amountStill: 0.06, amountFull: 0.35,  // shares of shakeMax: below Still counts as a still hand, Still + Full is the top
+  waveCC: 12,          // VIBRATO WAVE: the wobble itself, 64 in the middle, for a synth's pitch or fine-tune knob
   velocity: 100,
   silentAfter: 0.15    // seconds below audible before the note is released
 };
 const midi = { supported: !!navigator.requestMIDIAccess && KIND === 'laptop', on: false, access: null, out: null,
-  note: null, bend: 8192, cc: -1, quietAt: 0 };
+  note: null, bend: 8192, cc: -1, vib: -1, wave: -1, depth: 0, learn: null, quietAt: 0 };
 
 function midiSend(bytes) { try { if (midi.out) midi.out.send(bytes); } catch (e) {} }
 function midiNoteOff() {
@@ -1265,7 +1270,7 @@ function midiAllOff() {
   const ch = MIDI_OUT.channel - 1;
   midiSend([0xE0 | ch, 0, 64]);        // bend back to centre
   midiSend([0xB0 | ch, 123, 0]);       // all notes off
-  midi.bend = 8192; midi.cc = -1;
+  midi.bend = 8192; midi.cc = -1; midi.vib = -1; midi.wave = -1; midi.depth = 0; midi.learn = null;
 }
 
 async function toggleMidi() {
@@ -1284,9 +1289,87 @@ async function toggleMidi() {
   showNote('MIDI out', 'Sending to ' + (midi.out.name || 'the first port') + ', channel ' + MIDI_OUT.channel + '. The room’s own sound is muted while MIDI is on. Set the bend range to ' + MIDI_OUT.bendRange + ' semitones.', 6000);
 }
 
+// While MIDI is on, three buttons in the bottom-left corner show what goes out, live: PITCH (the note and
+// the bend), VOLUME (CC 11) and VIBRATO (CC 1, how hard the pitch hand is shaking). Click one and for a
+// moment only that control moves, wiggling, so "Link to controller" in FL or any MIDI learn catches it.
+const LEARN_SECS = 1.5;
+let midiPanel = null, midiPanelAt = 0;
+function midiPanelSetup() {
+  midiPanel = document.createElement('div');
+  midiPanel.style.cssText = 'position:fixed;left:16px;bottom:48px;z-index:50;display:none;gap:6px;font:12px/1.35 ui-monospace,Menlo,monospace';
+  midiPanel.btns = {};
+  [['pitch', 'PITCH'], ['vol', 'VOLUME'], ['vib', 'VIBRATO AMOUNT'], ['wave', 'VIBRATO WAVE']].forEach(([k, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = 'Click to send only this control for a moment, for MIDI learn or Link to controller';
+    b.style.cssText = 'font:inherit;color:#cfe;background:rgba(0,0,0,0.65);border:1px solid rgba(200,255,230,0.3);border-radius:6px;padding:6px 10px;cursor:pointer;text-align:left;min-width:128px';
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.addEventListener('click', e => { e.stopPropagation(); midi.learn = { what: k, until: millis() / 1000 + LEARN_SECS }; midiPanelAt = 0; });
+    midiPanel.appendChild(b);
+    midiPanel.btns[k] = { b, label };
+  });
+  document.body.appendChild(midiPanel);
+}
+function showMidiPanel(now) {
+  if (!midiPanel) midiPanelSetup();
+  midiPanel.style.display = midi.on ? 'flex' : 'none';
+  if (!midi.on || now - midiPanelAt < 0.1) return;
+  midiPanelAt = now;
+  const learning = midi.learn && now < midi.learn.until ? midi.learn.what : null;
+  const st = midi.note === null || midi.bend < 0 ? 0 : (midi.bend - 8192) / 8191 * MIDI_OUT.bendRange;
+  const sh = play.shake || 0;
+  const bar = Math.round(Math.max(-1, Math.min(1, sh / CONFIG.shakeMax)) * 6);
+  const wob = '-'.repeat(6 + Math.min(0, bar)) + '|'.repeat(Math.abs(bar)) + '-'.repeat(6 - Math.max(0, bar));
+  const lines = {
+    pitch: 'note ' + (midi.note === null ? '--' : midi.note) + '  ' + (st >= 0 ? '+' : '') + st.toFixed(2),
+    vol: 'CC' + MIDI_OUT.cc + '  ' + (midi.cc < 0 ? '--' : midi.cc),
+    vib: 'CC' + MIDI_OUT.vibCC + '  ' + (midi.vib < 0 ? '--' : midi.vib),
+    wave: 'CC' + MIDI_OUT.waveCC + '  ' + (midi.wave < 0 ? '--' : midi.wave) + '  ' + wob
+  };
+  for (const k in midiPanel.btns) {
+    const o = midiPanel.btns[k], on = learning === k;
+    o.b.textContent = '';
+    const t = document.createElement('b'); t.textContent = o.label + (on ? '  sending...' : '  click to link');
+    o.b.appendChild(t); o.b.appendChild(document.createElement('br')); o.b.appendChild(document.createTextNode(lines[k]));
+    o.b.style.borderColor = on ? '#9fffd0' : 'rgba(200,255,230,0.3)';
+  }
+}
+
 function midiTick(now) {
+  showMidiPanel(now);
   if (!midi.on || !midi.out) return;
   const ch = MIDI_OUT.channel - 1;
+  // a PITCH, VOLUME or VIBRATO button was clicked: wiggle only that control, so MIDI learn picks it
+  if (midi.learn && now < midi.learn.until) {
+    const w = Math.sin(2 * Math.PI * 2 * now), v = Math.round(64 + w * 60);
+    if (midi.learn.what === 'pitch') { const b = Math.round(8192 + w * 4096); midiSend([0xE0 | ch, b & 127, (b >> 7) & 127]); midi.bend = -1; }
+    else if (midi.learn.what === 'vol') { midiSend([0xB0 | ch, MIDI_OUT.cc, v]); midi.cc = -1; }
+    else if (midi.learn.what === 'vib') { midiSend([0xB0 | ch, MIDI_OUT.vibCC, v]); midi.vib = -1; }
+    else { midiSend([0xB0 | ch, MIDI_OUT.waveCC, v]); midi.wave = -1; }
+    return;
+  }
+  if (midi.learn) midi.learn = null;   // done: the live values are sent again on the next lines
+  // Vibrato for synths that don't take pitch bend, two ways:
+  // AMOUNT (CC 1): how much vibrato, held steady, for a synth's own vibrato knob (FLEX and the like). It
+  // follows the hand shake (jumps up with a shake, settles over half a second) or the VIBRATO knob, whichever is more.
+  // WAVE (CC 12): the wobble itself, 64 in the middle, for a pitch or fine-tune knob on a synth with no vibrato at all.
+  // Both go quiet when no pitch hand is in view, so with your hands down nothing moves while you link a control.
+  if (started && play.hasPitch) {
+    const kv = K.vibrato.value * CONFIG.vibratoMax / 100;                       // the knob's depth in semitones
+    const wobble = (play.shake || 0) + kv * Math.sin(2 * Math.PI * CONFIG.vibratoRate * now);
+    // AMOUNT follows how hard the hand shakes: it rises over about a tenth of a second, falls over about
+    // two thirds of a second, so it holds steady through each wobble and sinks to 0 once the hand is still
+    const a = Math.abs(play.shake || 0), dtv = Math.max(0, Math.min(0.1, now - (midi.depthAt || now))); midi.depthAt = now;
+    midi.depth += (a - midi.depth) * (1 - Math.exp(-dtv / (a > midi.depth ? MIDI_OUT.amountRise : MIDI_OUT.amountFall)));
+    const fromHand = constrain((midi.depth - MIDI_OUT.amountStill * CONFIG.shakeMax) / (MIDI_OUT.amountFull * CONFIG.shakeMax), 0, 1);
+    const amt = Math.max(fromHand, kv / CONFIG.shakeMax);
+    const vv = Math.round(constrain(amt, 0, 1) * 127);
+    if (Math.abs(vv - midi.vib) >= 2 || (vv !== midi.vib && (vv === 0 || vv === 127))) { midiSend([0xB0 | ch, MIDI_OUT.vibCC, vv]); midi.vib = vv; }
+    const wv = Math.round(constrain(64 + wobble / CONFIG.shakeMax * 63, 0, 127));
+    if (wv !== midi.wave) { midiSend([0xB0 | ch, MIDI_OUT.waveCC, wv]); midi.wave = wv; }
+  } else if (started && midi.vib > 0) {   // pitch hand gone: vibrato back to none, once
+    midi.depth = 0; midiSend([0xB0 | ch, MIDI_OUT.vibCC, 0]); midi.vib = 0;
+  }
   // the volume hand goes out as CC 11 on its own, so it can be linked in the music software with only that hand in view
   if (started && (play.hasVol || play.hasPitch)) {
     const cc = Math.max(0, Math.min(127, Math.round(Math.pow(constrain(play.volTarget, 0, 1), 0.8) * 127)));
@@ -1303,13 +1386,17 @@ function midiTick(now) {
   const knobVib = K.vibrato.value * CONFIG.vibratoMax / 100 * Math.sin(2 * Math.PI * CONFIG.vibratoRate * now);
   const pm = play.m + (play.shake || 0) + knobVib;
   if (midi.note === null || Math.abs(pm - midi.note) > R - 0.25) {
-    midiNoteOff();
-    midi.note = Math.max(0, Math.min(127, Math.round(pm)));
-    midi.bend = -1;
-    const b0 = Math.round(8192 + (pm - midi.note) / R * 8191);
+    // hold the middle of the range when the bend can reach the hand from there, so the note never re-strikes
+    const rg = CONFIG.ranges[RANGE.value ? 1 : 0];
+    const mid = Math.round((rg[0] + rg[1]) / 2);
+    const next = Math.max(0, Math.min(127, Math.abs(pm - mid) <= R - 0.25 ? mid : Math.round(pm)));
+    const old = midi.note;
+    const b0 = Math.max(0, Math.min(16383, Math.round(8192 + (pm - next) / R * 8191)));
     midiSend([0xE0 | ch, b0 & 127, (b0 >> 7) & 127]);
     midi.bend = b0;
-    midiSend([0x90 | ch, midi.note, MIDI_OUT.velocity]);
+    midiSend([0x90 | ch, next, MIDI_OUT.velocity]);   // the new note starts before the old one ends: a legato synth slides
+    midi.note = next;
+    if (old !== null && old !== next) midiSend([0x80 | ch, old, 0]);
   }
   const bend = Math.max(0, Math.min(16383, Math.round(8192 + (pm - midi.note) / R * 8191)));
   if (Math.abs(bend - midi.bend) >= 4) { midiSend([0xE0 | ch, bend & 127, (bend >> 7) & 127]); midi.bend = bend; }
