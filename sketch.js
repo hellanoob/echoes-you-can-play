@@ -54,6 +54,19 @@ function drawQR() {
   } catch (e) {}
 }
 
+// What this device can do: a phone gets touch, tilt and the camera; a laptop in Chrome or Edge can also
+// send the theremin out as MIDI.
+(function deviceNote() {
+  const el = document.getElementById('device-note');
+  if (!el) return;
+  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  const midiOk = !!navigator.requestMIDIAccess;
+  if (coarse) el.textContent = 'On this phone: the camera, touch, tilt and shake. Turn the phone on its side once a room starts.';
+  else if (midiOk) el.textContent = 'On this laptop: the camera and the mouse. In Room 1 you can also send the theremin out as MIDI, to play it into your own music software.';
+  else el.textContent = 'On this laptop: the camera and the mouse. To send the theremin out as MIDI, open this page in Chrome or Edge.';
+  el.hidden = false;
+})();
+
 document.querySelectorAll('.enter').forEach(b => b.addEventListener('click', () => enter(b.dataset.room)));
 drawQR();
 

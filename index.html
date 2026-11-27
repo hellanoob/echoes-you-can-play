@@ -20,6 +20,8 @@
     <p class="eyebrow">An interactive documentary · Jesse Xu</p>
     <h1>Echoes You Can Play</h1>
     <p class="lead">Three rooms of electronic instruments, from 1920 to now. Play each one with your hands, your phone or your body, and its history unlocks as you play.</p>
+    <p class="arc">The rooms go from the most direct control to the most abstract. In the first, your hand is the note. By the last, part of the music plays itself. Notice where you stop feeling the instrument.</p>
+    <div class="scale" aria-hidden="true"><span>Direct</span><i></i><span>Abstract</span></div>
   </header>
 
   <ol class="rooms">
@@ -34,6 +36,7 @@
         <p class="place">Petrograd, 1920</p>
         <p class="line">Played without touching it. The camera watches your hands in the air.</p>
         <p class="tags">Camera · hands</p>
+        <p class="control"><b>Direct.</b> Your hand is the pitch, your other hand the volume.</p>
         <button class="enter" type="button" data-room="theremin">Enter</button>
       </div>
     </li>
@@ -48,6 +51,7 @@
         <p class="place">Berlin, 1930</p>
         <p class="line">Press a wire and slide along it. The phone’s tilt stands in for pressure.</p>
         <p class="tags">Touch · tilt</p>
+        <p class="control"><b>Direct, with a stand-in.</b> Your finger is the note. A phone screen can’t feel pressure, so tilt stands in for it.</p>
         <button class="enter" type="button" data-room="trautonium">Enter</button>
       </div>
     </li>
@@ -73,7 +77,8 @@
         <h2>Prototype 5</h2>
         <p class="place">Toronto, 2026</p>
         <p class="line">My own instrument: a headband, a heartbeat, a laptop and a phone, wired into one patch.</p>
-        <p class="tags">Tap · drag · shake</p>
+        <p class="tags">Shake · hold · nudge</p>
+        <p class="control"><b>Partial.</b> One control you do, one you hold, and one that plays itself: the brain waves improvise the melody, and you can only nudge them.</p>
         <button class="enter" type="button" data-room="prototype5">Enter</button>
       </div>
     </li>
@@ -81,6 +86,7 @@
 
   <footer class="foot">
     <p class="note">Each room starts with a tap and has its own sound. Exit, in the corner of every room, brings you back here.</p>
+    <p class="note" id="device-note" hidden></p>
     <div class="share" id="share" hidden>
       <div class="qr" id="qr"></div>
       <p class="qr-text">Best on a phone. Scan this to open the rooms there.</p>

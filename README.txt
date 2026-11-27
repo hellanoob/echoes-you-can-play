@@ -45,3 +45,27 @@ PHOTOS ON THE CARDS
 Room 1: RCA Theremin, about 1930, Kunstmuseum Den Haag. Photo: WikiSander, 2022, Wikimedia Commons, CC BY-SA 4.0.
 Room 2: Mixtur-Trautonium, Musikinstrumenten-Museum Berlin. Photo: Morn the Gorn, Wikimedia Commons, CC BY-SA 3.0.
 Room 3: a drawing, made for this page. A photo from SPARK would fit here later.
+
+
+CHANGES FOR THE FINAL (26 NOVEMBER 2026)
+
+From the class and Cindy's feedback: mapping, partial control, device detection, MIDI out.
+
+Hall: a line and a scale bar saying the rooms go from the most direct control to the most abstract,
+and one line per card on how direct that room's control is. A note at the bottom says what this
+device can do (phone: camera, touch, tilt, shake; laptop: camera, mouse, and MIDI out in Chrome or Edge).
+
+Room 1, Theremin: a MIDI out button, on a laptop in Chrome or Edge only (Safari and iPhones have no Web
+MIDI, so the button stays hidden there). One note at a time, the glide as pitch bend (range 2
+semitones, set the same in your synth), the volume hand as CC 11. On a Mac with no MIDI port, turn on
+the IAC Driver in Audio MIDI Setup. Settings: MIDI_OUT near the end of theremin/sketch.js.
+
+Room 3, Prototype 5: opens in Three controls, one of each kind. DIRECT: shake the phone for the drop.
+GESTURAL: hold the eyebrows to clear the swirl. INDIRECT: the brain waves play the melody on their own,
+drag to nudge. The laptop, pads and watch are dimmed and play themselves. "All controls" in the top
+bar opens the full rig as before. ?full=1 on the address opens straight into the full rig.
+
+The files before these changes are in "_backup 2026-11-26". Don't upload that folder.
+
+Tested in a headless browser with a fake MIDI port, at laptop and phone sizes. Not yet on a real
+phone or with a real MIDI port.

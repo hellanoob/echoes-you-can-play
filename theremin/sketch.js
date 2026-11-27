@@ -191,6 +191,7 @@ function draw() {
   lastT = now;
   readInput(now, dt);
   syncSound();
+  midiTick(now);
   if (started) { trackCards(now, dt); stepCalib(now); }
   drawRoom(now);
 }
@@ -1216,6 +1217,91 @@ function listenUI() {
   $('relock').addEventListener('click', relock);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && started) { resumeAudio(); keepAwake(); } });
 }
+
+
+/* ================= MIDI out (laptop, Chrome or Edge) =================
+   Plays the theremin into a computer: one note at a time, like the real instrument. The pitch hand
+   picks the note and pitch bend carries the glide between notes, so it slides the way the room sounds.
+   The volume hand sends CC 11 (expression). When the glide wanders further than the bend range, the
+   note is re-struck on the nearest note. In your DAW or synth, set the pitch bend range to match
+   MIDI_OUT.bendRange (2 semitones is the usual default). Safari and every iPhone browser have no Web
+   MIDI, so the button only shows where it can work. On a Mac with no other MIDI port, turn on the IAC
+   Driver in Audio MIDI Setup (Window, Show MIDI Studio, double-click IAC Driver, tick "Device is online"). */
+
+const MIDI_OUT = {
+  channel: 1,          // 1 to 16
+  bendRange: 2,        // semitones up and down; match it in the receiving synth
+  velocity: 100,
+  cc: 11,              // expression, follows the volume hand
+  silentAfter: 0.15    // seconds below audible before the note is released
+};
+const midi = { supported: !!navigator.requestMIDIAccess && KIND === 'laptop', on: false, access: null, out: null,
+  note: null, bend: 8192, cc: -1, quietAt: 0 };
+
+function midiSend(bytes) { try { if (midi.out) midi.out.send(bytes); } catch (e) {} }
+function midiNoteOff() {
+  if (midi.note === null) return;
+  const ch = MIDI_OUT.channel - 1;
+  midiSend([0x80 | ch, midi.note, 0]);
+  midi.note = null;
+}
+function midiAllOff() {
+  midiNoteOff();
+  const ch = MIDI_OUT.channel - 1;
+  midiSend([0xE0 | ch, 0, 64]);        // bend back to centre
+  midiSend([0xB0 | ch, 123, 0]);       // all notes off
+  midi.bend = 8192; midi.cc = -1;
+}
+
+async function toggleMidi() {
+  const btn = $('midi-btn');
+  if (!midi.supported) { showNote('MIDI out', 'MIDI out works in Chrome or Edge on a laptop.', 4500); return; }
+  if (midi.on) { midiAllOff(); midi.on = false; btn.classList.remove('on'); btn.textContent = 'MIDI out'; showNote('MIDI out', 'Off.', 2000); return; }
+  try {
+    if (!midi.access) midi.access = await navigator.requestMIDIAccess({ sysex: false });
+  } catch (e) { showNote('MIDI out', 'The browser said no to MIDI. Allow it in the address bar and try again.', 5000); return; }
+  const outs = [...midi.access.outputs.values()];
+  if (!outs.length) { showNote('MIDI out', 'No MIDI port found. On a Mac, turn on the IAC Driver in Audio MIDI Setup, then try again.', 6500); return; }
+  midi.out = outs[0];
+  midi.on = true;
+  btn.classList.add('on');
+  btn.textContent = 'MIDI: ' + (midi.out.name || 'on').slice(0, 18);
+  showNote('MIDI out', 'Sending to ' + (midi.out.name || 'the first port') + ', channel ' + MIDI_OUT.channel + '. Set the bend range to ' + MIDI_OUT.bendRange + ' semitones.', 6000);
+}
+
+function midiTick(now) {
+  if (!midi.on || !midi.out) return;
+  const ch = MIDI_OUT.channel - 1;
+  const sounding = started && play.m !== null && play.level >= 0.02;
+  if (!sounding) {
+    if (midi.note !== null && now - midi.quietAt > MIDI_OUT.silentAfter) midiNoteOff();
+    return;
+  }
+  midi.quietAt = now;
+  const R = MIDI_OUT.bendRange;
+  if (midi.note === null || Math.abs(play.m - midi.note) > R - 0.25) {
+    midiNoteOff();
+    midi.note = Math.max(0, Math.min(127, Math.round(play.m)));
+    midi.bend = -1;
+    const b0 = Math.round(8192 + (play.m - midi.note) / R * 8191);
+    midiSend([0xE0 | ch, b0 & 127, (b0 >> 7) & 127]);
+    midi.bend = b0;
+    midiSend([0x90 | ch, midi.note, MIDI_OUT.velocity]);
+  }
+  const bend = Math.max(0, Math.min(16383, Math.round(8192 + (play.m - midi.note) / R * 8191)));
+  if (Math.abs(bend - midi.bend) >= 4) { midiSend([0xE0 | ch, bend & 127, (bend >> 7) & 127]); midi.bend = bend; }
+  const cc = Math.max(0, Math.min(127, Math.round(Math.pow(constrain(play.level, 0, 1), 0.8) * 127)));
+  if (cc !== midi.cc) { midiSend([0xB0 | ch, MIDI_OUT.cc, cc]); midi.cc = cc; }
+}
+
+(function setupMidiButton() {
+  const btn = document.getElementById('midi-btn');
+  if (!btn) return;
+  if (!midi.supported) return;          // phones, Safari: the button stays hidden
+  btn.hidden = false;
+  btn.addEventListener('click', toggleMidi);
+  window.addEventListener('pagehide', midiAllOff);
+})();
 
 /* test hook, only active when a test page defines window.__THER_TEST__ */
 if (window.__THER_TEST__) {

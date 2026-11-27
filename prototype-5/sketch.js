@@ -8,7 +8,7 @@
     room with a cable to its channel on the rack strip at the bottom, so you can see what drives what.
 
   The parts
-  - Headband, raw EEG: alpha, theta and beta each set the pitch of one synth layer. The three layers run a
+  - Headband, raw EEG: alpha, beta and delta each set the pitch of one synth layer. The three layers run a
     four step sequencer that never stops. Nobody here wears the headband, so the three waves drift on
     their own, like a recording, and you can drag any of them. Let go and it drifts again.
   - Headband, blink: tap the eyes. Each blink rings the bell.
@@ -77,10 +77,12 @@ const CONFIG = {
 
 const MODES = {
   phone: {
+    simpleHelp: 'Three controls, one of each kind. DIRECT: shake the phone and the drop hits, as hard as you shake. GESTURAL: hold the eyebrows up and the swirl clears. INDIRECT: the three brain waves play the melody on their own. Drag one to nudge it, and it drifts back. Everything else plays itself. All controls, at the top, opens the whole rig.',
     help: 'Once it starts, turn the phone on its side. Tap the TAP and HIT pads on the black box, tap the heart like a heartbeat, drag the laptop lid, tap the eyes to blink, hold the eyebrows up, and drag the three brain waves on the headband. For the drop, shake the phone.',
     caveat: 'In the performance these come off my body and my desk: an EEG headband, an Apple Watch reading my heart, a laptop that feels knocks and its own hinge, and a phone’s motion. Here you play each one by hand.'
   },
   laptop: {
+    simpleHelp: 'Three controls, one of each kind. DIRECT: grab the phone in the room and shake it hard with the mouse for the drop. GESTURAL: hold the eyebrows up (or the E key) and the swirl clears. INDIRECT: the three brain waves play the melody on their own. Drag one to nudge it, and it drifts back. Everything else plays itself. All controls, at the top, opens the whole rig.',
     help: 'Click the TAP and HIT pads on the black box and the eyes. Tap the heart like a heartbeat. Hold the eyebrows up. Drag the laptop lid and the three brain waves. For the drop, grab the phone in the room and shake it hard with the mouse. Keys: T tap, H hit, B blink, E hold the eyebrows, K heart.',
     caveat: 'In the performance these come off my body and my desk: an EEG headband, an Apple Watch reading my heart, a laptop that feels knocks and its own hinge, and a phone’s motion. Here you play each one by hand.'
   }
@@ -88,7 +90,7 @@ const MODES = {
 
 // the three layers, in the order of the headband's rows
 const LAYERS = [
-  { id: 'theta', sym: 'θ', name: 'THETA', col: '#7C9CFF', drift: 0.05, cycles: 2, oct: -12, pattern: [0, 0, 2, 1], wave: 'triangle', len: 0.95, gain: 0.26, cut: 900 },
+  { id: 'delta', sym: 'δ', name: 'DELTA', col: '#7C9CFF', drift: 0.05, cycles: 2, oct: -12, pattern: [0, 0, 2, 1], wave: 'triangle', len: 0.95, gain: 0.26, cut: 900 },
   { id: 'alpha', sym: 'α', name: 'ALPHA', col: '#B6F24A', drift: 0.11, cycles: 6, oct: 0, pattern: [0, 2, 4, 3], wave: 'sawtooth', len: 0.55, gain: 0.07, cut: 1500 },
   { id: 'beta', sym: 'β', name: 'BETA', col: '#FF9F43', drift: 0.3, cycles: 15, oct: 12, pattern: [4, 2, 3, 1], wave: 'square', len: 0.22, gain: 0.04, cut: 2600 }
 ];
@@ -96,7 +98,7 @@ const BANDS = LAYERS.map((l, i) => ({ v: 0.5, manual: 0.5, blend: 0, holding: fa
 
 // the rack strip: one channel per sound
 const CH = [
-  { id: 'theta', lab: 'θ', sub: 'THETA', col: LAYERS[0].col },
+  { id: 'delta', lab: 'δ', sub: 'DELTA', col: LAYERS[0].col },
   { id: 'alpha', lab: 'α', sub: 'ALPHA', col: LAYERS[1].col },
   { id: 'beta', lab: 'β', sub: 'BETA', col: LAYERS[2].col },
   { id: 'bell', lab: 'BELL', sub: 'DELAY', col: '#E7B8FF' },
@@ -138,6 +140,8 @@ const pads = { tap: { at: -1e9, n: 0 }, hit: { at: -1e9, n: 0 } };
 const shake = { buf: [], wig: [], grav: null, motion: false, asked: false, effort: 0, activeT: 0, target: 0, level: 0, riser: 0, lastWig: null };
 const seq = { next: 0, i: 0, step: -1 };
 let beatOn = true;
+// Three controls (the default) or the full rig. ?full=1 opens straight into the full rig
+let simple = !/[?&]full=1/.test(location.search);
 let brainMoved = 0;
 const vis = [];        // visual events waiting for their sound to play: { at (audio time), f }
 const pulses = [];     // dots running along the cables
@@ -324,7 +328,7 @@ function placeRack() {
   // where each cable starts
   const F = L.face, S = L.scope, B = L.box, P = L.phone, Wt = L.watch;
   L.cables = [
-    { ch: 'theta', x: S.rows[0].tx1 + 4, y: S.rows[0].cy },
+    { ch: 'delta', x: S.rows[0].tx1 + 4, y: S.rows[0].cy },
     { ch: 'alpha', x: S.rows[1].tx1 + 4, y: S.rows[1].cy },
     { ch: 'beta', x: S.rows[2].tx1 + 4, y: S.rows[2].cy },
     { ch: 'bell', x: F.cx, y: F.ey + F.ery * 2 },
@@ -696,13 +700,13 @@ function playStep(i, t) {
     seq.step = (seq.step + 1) % 4;
     const len = per * d;
     LAYERS.forEach((ly, li) => {
-      if (li === 0 && seq.step % 2 === 1 && per < 4) return;        // theta, the low layer, holds across two steps
+      if (li === 0 && seq.step % 2 === 1 && per < 4) return;        // delta holds across two steps
       const m = layerMidi(li, seq.step);
       synthNote(li, t, m, li === 0 && per < 4 ? len * 2 * ly.len : len * ly.len);
       vis.push({ at: t, f: () => { CH_BY_ID[ly.id].m = 1; cablePulse(ly.id); } });
     });
   }
-  // the bass, on a broken rhythm, a step under the theta layer
+  // the bass, on a broken rhythm, a step under the delta layer
   if ([0, 3, 6, 8, 11, 14].includes(i)) {
     const m = layerMidi(0, seq.step) - 12, hz = midiHz(m), a = audio;
     a.bo.frequency.setValueAtTime(hz, t); a.bs.frequency.setValueAtTime(hz / 2, t);
@@ -837,6 +841,7 @@ function showNote(lab, msg, ms) {
 }
 
 function nextHint() {
+  if (simple) return 'Shake the phone (direct). Hold the eyebrows (gestural). The brain waves play themselves (indirect).';
   for (const c of CARDS) if (!unlocked.has(c.id)) return c.hint;
   return 'All six cards found. Open the Archive to read them.';
 }
@@ -923,10 +928,13 @@ function drawRoom(now, dt) {
   drawRings(ctx, now);
   drawScope(ctx, now);
   drawFace(ctx, now);
+  if (simple) ctx.globalAlpha = 0.28;   // in three-control mode these play themselves
   drawLaptop(ctx, now);
   drawWatch(ctx, now);
+  ctx.globalAlpha = 1;
   drawPhone(ctx, now);
   ctx.restore();
+  if (simple && started) drawKinds(ctx);
   drawRack(ctx, now);
   drawHint(ctx);
 }
@@ -1009,7 +1017,7 @@ function drawScope(ctx, now) {
     ctx.fillText(ly.sym, r.lx, r.cy);
     font(ctx, '400', 9.5, MONO); ctx.fillStyle = COL.dim;
     ctx.fillText(ly.name, r.lx + 16 * L.fs, r.cy + 1);
-    // the wave: slow for theta, fast for beta, taller where the band is high
+    // the wave: slow for delta, fast for beta, taller where the band is high
     ctx.strokeStyle = hexA(ly.col, 0.55); ctx.lineWidth = 1.4;
     ctx.beginPath();
     const n = Math.max(30, Math.floor((r.tx1 - r.tx0) / 3));
@@ -1321,14 +1329,14 @@ function onDown(e) {
   const q = localXY(e), x = q.x, y = q.y, now = performance.now() / 1000;
   const capture = () => { try { canvasEl.setPointerCapture(e.pointerId); } catch (er) {} e.preventDefault(); };
   const b = L.beatBtn;
-  if (x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 8 && y <= b.y + b.h + 8) { beatOn = !beatOn; return; }
-  for (const p of L.box.pads) if (Math.hypot(x - p.x, y - p.y) <= Math.max(p.r * 1.15, 24)) { strike(p.id); e.preventDefault(); return; }
+  if (!simple && x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 8 && y <= b.y + b.h + 8) { beatOn = !beatOn; return; }
+  if (!simple) for (const p of L.box.pads) if (Math.hypot(x - p.x, y - p.y) <= Math.max(p.r * 1.15, 24)) { strike(p.id); e.preventDefault(); return; }
   const Wt = L.watch;
-  if (Math.abs(x - Wt.cx) <= Wt.w / 2 + 8 && Math.abs(y - Wt.cy) <= Wt.h / 2 + 8) { tapHeart(now); e.preventDefault(); return; }
+  if (!simple && Math.abs(x - Wt.cx) <= Wt.w / 2 + 8 && Math.abs(y - Wt.cy) <= Wt.h / 2 + 8) { tapHeart(now); e.preventDefault(); return; }
   const F = L.face;
   // the eyes, and above them the brows: the whole forehead up to the headband raises them
   const eyeH = Math.max(F.ery * 2, (F.ey - F.browY) * 0.5);
-  for (const ey of F.eyes) if (Math.abs(x - ey.x) <= Math.max(F.erx * 1.3, 20) && Math.abs(y - ey.y) <= eyeH) { blink(); e.preventDefault(); return; }
+  if (!simple) for (const ey of F.eyes) if (Math.abs(x - ey.x) <= Math.max(F.erx * 1.3, 20) && Math.abs(y - ey.y) <= eyeH) { blink(); e.preventDefault(); return; }
   if (Math.abs(x - F.cx) <= F.rx * 0.8 && y >= F.bandY - F.bandH * 0.6 && y < F.ey - eyeH) { browsDown(e.pointerId); drags.set(e.pointerId, { type: 'brows' }); capture(); return; }
   const S = L.scope;
   for (let i = 0; i < 3; i++) {
@@ -1341,7 +1349,7 @@ function onDown(e) {
     }
   }
   const P = L.lap, tip = P.tip;
-  const nearLid = tip && (Math.hypot(x - tip.x, y - tip.y) <= tip.r + 16 || distToSeg(x, y, P.hx, P.hy, tip.x, tip.y) <= Math.max(16, P.lt * 2));
+  const nearLid = !simple && tip && (Math.hypot(x - tip.x, y - tip.y) <= tip.r + 16 || distToSeg(x, y, P.hx, P.hy, tip.x, tip.y) <= Math.max(16, P.lt * 2));
   if (nearLid) { drags.set(e.pointerId, { type: 'lid' }); lidFrom(x, y); capture(); return; }
   const Ph = L.phone;
   if (Math.abs(x - Ph.cx) <= Ph.w / 2 + 14 && Math.abs(y - Ph.cy) <= Ph.h / 2 + 14) {
@@ -1390,6 +1398,7 @@ function distToSeg(px, py, x0, y0, x1, y1) {
 function onKey(e) {
   if (!started || sheetOpen() || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   const k = e.key.toLowerCase(), now = performance.now() / 1000;
+  if (simple && k !== 'e') return;
   if (k === 't') strike('tap');
   else if (k === 'h') strike('hit');
   else if (k === 'b') blink();
@@ -1397,6 +1406,32 @@ function onKey(e) {
   else if (k === 'k') tapHeart(now);
   else return;
   resumeAudio();
+}
+
+
+/* Three controls: one of each kind, the rest plays itself. The full rig is one button away. */
+function toggleSimple() {
+  simple = !simple;
+  $('mode-btn').textContent = simple ? 'All controls' : 'Three controls';
+  face.browHeld.clear();
+  showNote(simple ? 'Three controls' : 'All controls', simple
+    ? 'Shake the phone, hold the eyebrows, nudge the brain waves. The rest plays itself.'
+    : 'The whole rig: pads, heart, lid, blinks, beat, plus the three from before.', 4500);
+}
+
+// small labels on the three live controls: what kind of control each one is
+function drawKinds(ctx) {
+  const tag = (txt, x, y, col) => {
+    font(ctx, '500', 10.5, MONO); ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    const w = ctx.measureText(txt).width + 12 * L.fs, h = 16 * L.fs;
+    ctx.fillStyle = 'rgba(11,10,15,0.82)'; roundRect(ctx, x - w / 2, y - h, w, h, 4 * L.fs); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1; roundRect(ctx, x - w / 2, y - h, w, h, 4 * L.fs); ctx.stroke();
+    ctx.fillStyle = col; ctx.fillText(txt, x, y - 3 * L.fs);
+  };
+  const Ph = L.phone, F = L.face, S = L.scope;
+  tag('DIRECT · SHAKE', Ph.cx, Ph.cy - Ph.h / 2 - 6 * L.fs, COL.neon);
+  tag('GESTURAL · HOLD BROWS', F.cx, F.bandY - F.bandH - 6 * L.fs, '#E7B8FF');
+  if (S && S.b) tag('INDIRECT · PLAYS ITSELF, DRAG TO NUDGE', S.b.x + S.b.w / 2, S.b.y + S.b.h + 20 * L.fs, '#7C9CFF');
 }
 
 /* ================= start and buttons ================= */
@@ -1408,7 +1443,7 @@ function roomLink() {
 }
 
 function fillStart() {
-  $('how-help').textContent = MODE.help;
+  $('how-help').textContent = simple ? MODE.simpleHelp : MODE.help;
   $('how-caveat').textContent = MODE.caveat;
   $('start-btn').textContent = started ? 'Back to the room' : 'Tap to start';
   $('share').hidden = KIND !== 'laptop' || started;
@@ -1457,6 +1492,8 @@ function listenUI() {
   $('start-btn').addEventListener('click', startRoom);
   $('help-btn').addEventListener('click', openHelp);
   $('map-btn').addEventListener('click', openMap);
+  $('mode-btn').addEventListener('click', toggleSimple);
+  $('mode-btn').textContent = simple ? 'All controls' : 'Three controls';
   $('archive-btn').addEventListener('click', openArchive);
   $('archive-close').addEventListener('click', closeSheets);
   $('card-close').addEventListener('click', closeSheets);

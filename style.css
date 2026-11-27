@@ -73,3 +73,11 @@ h2{font-weight:500;font-size:1.9rem;letter-spacing:.06em;text-transform:uppercas
   .place{font-size:1rem}
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+
+/* direct to abstract (added 26 Nov) */
+.arc{font-family:var(--f-body);font-size:1.02rem;line-height:1.45;color:var(--ivory-dim);max-width:40rem;margin-top:10px}
+.scale{display:flex;align-items:center;gap:10px;margin-top:12px;max-width:40rem;font-family:var(--f-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--ivory-dim)}
+.scale i{flex:1;height:2px;background:linear-gradient(90deg,#7CCBFF,#FF6A2C,#B6F24A);border-radius:2px}
+.control{font-family:var(--f-body);font-size:.95rem;line-height:1.4;color:var(--ivory-dim);margin:4px 0 12px}
+.control b{color:var(--accent);font-weight:500}
+.info .tags{margin-bottom:6px}
