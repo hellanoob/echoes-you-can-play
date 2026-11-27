@@ -1299,7 +1299,9 @@ function midiTick(now) {
   }
   midi.quietAt = now;
   const R = MIDI_OUT.bendRange;
-  const pm = play.m + (play.shake || 0);
+  // the VIBRATO knob's wobble goes out too, the same depth and rate the room plays, on top of the hand shake
+  const knobVib = K.vibrato.value * CONFIG.vibratoMax / 100 * Math.sin(2 * Math.PI * CONFIG.vibratoRate * now);
+  const pm = play.m + (play.shake || 0) + knobVib;
   if (midi.note === null || Math.abs(pm - midi.note) > R - 0.25) {
     midiNoteOff();
     midi.note = Math.max(0, Math.min(127, Math.round(pm)));
