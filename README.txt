@@ -57,7 +57,8 @@ device can do (phone: camera, touch, tilt, shake; laptop: camera, mouse, and MID
 
 Room 1, Theremin: a MIDI out button, on a laptop in Chrome or Edge only (Safari and iPhones have no Web
 MIDI, so the button stays hidden there). One note at a time, the glide as pitch bend (range 2
-semitones, set the same in your synth), the volume hand as CC 11. On a Mac with no MIDI port, turn on
+semitones, set the same in your synth). The volume hand goes out as CC 11 (expression), on its own
+too, so you can link it in FL (right-click a knob, Link to controller, move only your left hand). While MIDI out is on, the room's own sound is muted. On a Mac with no MIDI port, turn on
 the IAC Driver in Audio MIDI Setup. Settings: MIDI_OUT near the end of theremin/sketch.js.
 
 Room 3, Prototype 5: opens in Three controls, one of each kind. DIRECT: shake the phone for the drop.
@@ -69,3 +70,39 @@ The files before these changes are in "_backup 2026-11-26". Don't upload that fo
 
 Tested in a headless browser with a fake MIDI port, at laptop and phone sizes. Not yet on a real
 phone or with a real MIDI port.
+
+Room 1, hand vibrato (26 Nov): the pitch hand's fingertips are followed too. A quick shake bends the pitch
+with it, like vibrato on a real theremin, up to a semitone (made stronger 27 Nov); holding still or the tracker's own
+jitter does nothing. It goes out over MIDI as pitch bend as well. Settings: shakeLow, shakeGain, shakeDead,
+shakeMax in CONFIG at the top of theremin/sketch.js. Tested with fake hands, not yet with the real camera.
+Room 1, MIDI vibrato (27 Nov): the VIBRATO knob's wobble now goes out over MIDI pitch bend too, same depth
+and rate as the room. Before this only the hand shake went out, so with the knob up the synth stayed flat.
+
+Room 1, smooth MIDI glide (27 Nov): MIDI out now holds one note in the middle of the range and sends
+the whole glide as pitch bend, with a bend range of 24 semitones (MIDI_OUT.bendRange). Set the synth's
+bend range to 24. In the three-octave range it never re-strikes; in the five-octave range it re-strikes
+legato (new note on before the old note off), so a mono synth with glide slides instead of stepping.
+A readout in the bottom-left corner shows the note, the bend and CC 11 while MIDI is on.
+
+Room 1, MIDI link buttons (27 Nov): while MIDI is on, three buttons sit bottom-left: PITCH (note and
+bend), VOLUME (CC 11) and VIBRATO (CC 1, how hard the pitch hand shakes, 0 to 127). They show the live
+values. Click one and for 1.5 seconds only that control wiggles, so FL's "Link to controller" (or any MIDI
+learn) catches the right one. The shake still goes out in the pitch bend as well; CC 1 is extra, to link
+to anything (a filter, a synth's own vibrato depth).
+Update the same day: four buttons now. VIBRATO AMOUNT (CC 1) is how much vibrato, held steady (the hand
+shake, or the VIBRATO knob, whichever is more), for a synth's own vibrato knob like FLEX. VIBRATO WAVE
+(CC 12) is the wobble itself, 64 in the middle, for a pitch or fine-tune knob on a synth with no vibrato
+and no pitch bend. Link with your hands out of the camera: then nothing else moves while a button wiggles.
+Pitch response (27 Nov): the pitch follows the hand much faster. In CONFIG: steady 0.1 to 0.8, follow
+2.5 to 6, pitchSmooth 0.05 to 0.025, and the tracker median 5 frames to 3 (reachFrames). If the pitch
+starts to jitter with a still hand, bring steady back down (try 0.4), then reachFrames back to 5.
+VIBRATO AMOUNT (CC 1) now follows how hard the hand shakes, smoothed: up over about 0.1 s, down over
+about 0.65 s, 0 when the hand is still, 127 for a hard shake. Tune with amountRise, amountFall,
+amountStill and amountFull in MIDI_OUT. Simulated: still 0, small shake about 27, normal about 72, hard 127.
+Shake detection rebuilt (27 Nov): VIBRATO AMOUNT was stuck high and rose when the hand only moved nearer
+or further. Now the fingertips are measured in hand lengths, and it only counts as a shake when they
+swing back and forth at least 2.5 times a second. Simulated: still, moving closer and a slow 1 Hz wave
+all give 0; small, normal and hard shakes give about 0.25, 0.5 and 0.95 semitones. Settings: shakeWindow,
+shakeMinHz, shakeDead, shakeGain in CONFIG. Not yet tried with the real camera.
+VIBRATO AMOUNT removed (27 Nov): the hand shake now gives vibrato through the pitch bend on its own, so
+the CC 1 button for FLEX's vibrato knob is gone. Three buttons remain: PITCH, VOLUME, VIBRATO WAVE (CC 12).
