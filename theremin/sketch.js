@@ -48,6 +48,10 @@ const CONFIG = {
   volSmooth: 0.05,
   holdLost: 0.3,                  // seconds a lost pitch hand keeps sounding, so a flicker in tracking doesn't cut the note
   vibratoRate: 6,                 // Hz
+  // hand-shake vibrato, as on the real instrument: the fingertips of the pitch hand are followed, and a quick
+  // wobble (faster than shakeLow seconds) bends the pitch with it, up to shakeMax semitones. Tracker jitter
+  // below shakeDead (a share of the picture) is ignored.
+  shakeLow: 0.25, shakeGain: 22, shakeDead: 0.004, shakeMax: 0.6,
   vibratoMax: 35,                 // cents with the VIBRATO knob all the way up
   reverb: 0.2,                    // room amount, 0 to 1
   room: 1.8,                      // room length in seconds
@@ -73,13 +77,13 @@ const CONFIG = {
 
 const MODES = {
   phone: {
-    help: 'Stand the phone up on its side, facing you, about an arm’s length away, and sit back. Your right hand plays the pitch: bring it closer to the phone to go higher. Your left hand is the volume, like the loop on a real theremin: bring it closer to go quiet, pull it back to swell. Don’t touch the screen.',
+    help: 'Stand the phone up on its side, facing you, about an arm’s length away, and sit back. Your right hand plays the pitch: bring it closer to the phone to go higher, and shake it a little for vibrato. Your left hand is the volume, like the loop on a real theremin: bring it closer to go quiet, pull it back to swell. Don’t touch the screen.',
     caveat: 'A real theremin senses your hands through two antennas. A phone can’t, so its front camera watches your hands instead, and how big your hand looks stands in for how close it is.',
     fallback: 'Play by tilting the phone instead',
     fallbackHelp: 'Tilt the phone left and right for the pitch. Hold it more upright to make it louder, lay it flatter to fade out.'
   },
   laptop: {
-    help: 'Sit about an arm’s length from the screen. Your right hand plays the pitch: bring it closer to the camera to go higher. Your left hand is the volume, like the loop on a real theremin: bring it closer to go quiet, pull it back to swell.',
+    help: 'Sit about an arm’s length from the screen. Your right hand plays the pitch: bring it closer to the camera to go higher, and shake it a little for vibrato. Your left hand is the volume, like the loop on a real theremin: bring it closer to go quiet, pull it back to swell.',
     caveat: 'A real theremin senses your hands through two antennas. A laptop can’t, so its camera watches your hands instead, and how big your hand looks stands in for how close it is.',
     fallback: 'Play with the mouse instead',
     fallbackHelp: 'Move the pointer left and right for the pitch, and up to make it louder.'
@@ -326,6 +330,18 @@ function readInput(now, dt) {
     if (now - play.pitchSeen > CONFIG.holdLost) resetFilter(play.pf);
     if (now - play.volSeen > 0.6) resetFilter(play.vf);
     if (ph) { if (fresh2) play.reach = cleanReach(play.pf, ph.size, fdt); play.rawSize = ph.size; play.pitchSeen = now; play.everSeen = true; }
+    // vibrato from the hand: how far the fingertips have just moved away from where they were drifting
+    if (ph && fresh2 && ph.kp) {
+      const kp = ph.kp, ref = Math.min(cam.vw, cam.vh) || 1;
+      const tx = (kp[8].x + kp[12].x + kp[16].x) / 3 / ref, ty = (kp[8].y + kp[12].y + kp[16].y) / 3 / ref;
+      const S = play.sh || (play.sh = {x:tx, y:ty});
+      const k = 1 - Math.exp(-fdt / CONFIG.shakeLow);
+      S.x += (tx - S.x) * k; S.y += (ty - S.y) * k;
+      const hx = tx - S.x, hy = ty - S.y, dev = Math.abs(hx) > Math.abs(hy) ? hx : hy;
+      const mag = Math.max(0, Math.abs(dev) - CONFIG.shakeDead);
+      play.shakeTarget = constrain(Math.sign(dev) * mag * CONFIG.shakeGain, -CONFIG.shakeMax, CONFIG.shakeMax);
+    }
+    if (!ph) { play.shakeTarget = 0; play.sh = null; }
     if (vh) { if (fresh2) play.height = volumeFor(cleanReach(play.vf, vh.size, fdt)); play.lastHeight = play.height; play.volSeen = now; play.everSeen = true; }
     play.hasPitch = now - play.pitchSeen < CONFIG.holdLost;
     play.hasVol = now - play.volSeen < 0.6;
@@ -364,6 +380,7 @@ function readInput(now, dt) {
     if (play.m === null || play.level < 0.005) play.m = target;          // a note that starts from silence starts on its own pitch
     else play.m += (target - play.m) * (1 - Math.exp(-dt / CONFIG.pitchSmooth));
   }
+  play.shake = (play.shake || 0) + ((input === 'camera' ? play.shakeTarget || 0 : 0) - (play.shake || 0)) * (1 - Math.exp(-dt / 0.02));
   const vt = play.hasPitch ? play.volTarget : 0;
   play.vol += (vt - play.vol) * (1 - Math.exp(-dt / CONFIG.volSmooth));
   play.level = play.m === null ? 0 : play.vol * K.volume.value;
@@ -498,12 +515,13 @@ function syncSound() {
   if (!audio) return;
   const a = audio, t = a.ctx.currentTime;
   if (play.m !== null) {
-    const hz = midiHz(play.m);
+    const hz = midiHz(play.m + (play.shake || 0));
     a.o1.frequency.setTargetAtTime(hz, t, 0.012);
     a.o2.frequency.setTargetAtTime(hz, t, 0.012);
   }
   // loudness on a curve, so the volume hand fades smoothly to silence
-  const lvl = started ? Math.pow(constrain(play.level, 0, 1), 1.6) * 0.42 : 0;
+  // with MIDI out on, the room goes quiet so only the instrument in the music software plays
+  const lvl = started && !(typeof midi !== 'undefined' && midi.on) ? Math.pow(constrain(play.level, 0, 1), 1.6) * 0.42 : 0;
   a.amp.gain.setTargetAtTime(lvl, t, 0.025);
   const tone = K.tone.value, vib = K.vibrato.value;
   if (a.applied.tone !== tone) {
@@ -1069,9 +1087,6 @@ function drawPrompt(now) {
     const left = Math.max(1, Math.ceil(CONFIG.calibrate - (now - calib.t0)));
     msg = calib.step === 'far' ? 'Right hand far away' : 'Now right hand close';
     sub = (calib.step === 'far' ? 'As far as you’ll play. ' : 'As close as you’ll play, without touching. ') + left;
-  } else if (input === 'camera' && cam.status === 'on' && !play.hasPitch && now - play.pitchSeen > 2.5) {
-    msg = play.volHand ? 'Now your right hand' : 'Raise your right hand';
-    sub = play.volHand ? 'The right hand plays the pitch.' : 'Hold it up in front of the camera, palm facing it.';
   } else if (input === 'camera' && (cam.status === 'model' || cam.status === 'starting')) {
     msg = 'Waking up the hand tracker'; sub = 'A few seconds.';
   }
@@ -1222,7 +1237,7 @@ function listenUI() {
 /* ================= MIDI out (laptop, Chrome or Edge) =================
    Plays the theremin into a computer: one note at a time, like the real instrument. The pitch hand
    picks the note and pitch bend carries the glide between notes, so it slides the way the room sounds.
-   The volume hand sends CC 11 (expression). When the glide wanders further than the bend range, the
+   The volume hand goes out as CC 11 (expression), even on its own. When the glide wanders further than the bend range, the
    note is re-struck on the nearest note. In your DAW or synth, set the pitch bend range to match
    MIDI_OUT.bendRange (2 semitones is the usual default). Safari and every iPhone browser have no Web
    MIDI, so the button only shows where it can work. On a Mac with no other MIDI port, turn on the IAC
@@ -1231,8 +1246,8 @@ function listenUI() {
 const MIDI_OUT = {
   channel: 1,          // 1 to 16
   bendRange: 2,        // semitones up and down; match it in the receiving synth
+  cc: 11,              // expression, follows the volume hand, even with no pitch hand in view
   velocity: 100,
-  cc: 11,              // expression, follows the volume hand
   silentAfter: 0.15    // seconds below audible before the note is released
 };
 const midi = { supported: !!navigator.requestMIDIAccess && KIND === 'laptop', on: false, access: null, out: null,
@@ -1266,12 +1281,17 @@ async function toggleMidi() {
   midi.on = true;
   btn.classList.add('on');
   btn.textContent = 'MIDI: ' + (midi.out.name || 'on').slice(0, 18);
-  showNote('MIDI out', 'Sending to ' + (midi.out.name || 'the first port') + ', channel ' + MIDI_OUT.channel + '. Set the bend range to ' + MIDI_OUT.bendRange + ' semitones.', 6000);
+  showNote('MIDI out', 'Sending to ' + (midi.out.name || 'the first port') + ', channel ' + MIDI_OUT.channel + '. The room’s own sound is muted while MIDI is on. Set the bend range to ' + MIDI_OUT.bendRange + ' semitones.', 6000);
 }
 
 function midiTick(now) {
   if (!midi.on || !midi.out) return;
   const ch = MIDI_OUT.channel - 1;
+  // the volume hand goes out as CC 11 on its own, so it can be linked in the music software with only that hand in view
+  if (started && (play.hasVol || play.hasPitch)) {
+    const cc = Math.max(0, Math.min(127, Math.round(Math.pow(constrain(play.volTarget, 0, 1), 0.8) * 127)));
+    if (cc !== midi.cc) { midiSend([0xB0 | ch, MIDI_OUT.cc, cc]); midi.cc = cc; }
+  }
   const sounding = started && play.m !== null && play.level >= 0.02;
   if (!sounding) {
     if (midi.note !== null && now - midi.quietAt > MIDI_OUT.silentAfter) midiNoteOff();
@@ -1279,19 +1299,18 @@ function midiTick(now) {
   }
   midi.quietAt = now;
   const R = MIDI_OUT.bendRange;
-  if (midi.note === null || Math.abs(play.m - midi.note) > R - 0.25) {
+  const pm = play.m + (play.shake || 0);
+  if (midi.note === null || Math.abs(pm - midi.note) > R - 0.25) {
     midiNoteOff();
-    midi.note = Math.max(0, Math.min(127, Math.round(play.m)));
+    midi.note = Math.max(0, Math.min(127, Math.round(pm)));
     midi.bend = -1;
-    const b0 = Math.round(8192 + (play.m - midi.note) / R * 8191);
+    const b0 = Math.round(8192 + (pm - midi.note) / R * 8191);
     midiSend([0xE0 | ch, b0 & 127, (b0 >> 7) & 127]);
     midi.bend = b0;
     midiSend([0x90 | ch, midi.note, MIDI_OUT.velocity]);
   }
-  const bend = Math.max(0, Math.min(16383, Math.round(8192 + (play.m - midi.note) / R * 8191)));
+  const bend = Math.max(0, Math.min(16383, Math.round(8192 + (pm - midi.note) / R * 8191)));
   if (Math.abs(bend - midi.bend) >= 4) { midiSend([0xE0 | ch, bend & 127, (bend >> 7) & 127]); midi.bend = bend; }
-  const cc = Math.max(0, Math.min(127, Math.round(Math.pow(constrain(play.level, 0, 1), 0.8) * 127)));
-  if (cc !== midi.cc) { midiSend([0xB0 | ch, MIDI_OUT.cc, cc]); midi.cc = cc; }
 }
 
 (function setupMidiButton() {
